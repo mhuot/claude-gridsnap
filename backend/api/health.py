@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 import redis
+import trimesh
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -50,7 +51,21 @@ async def readiness_check() -> dict:
     except Exception:
         disk_ok = False
 
-    overall = redis_ok and disk_ok
+    # Check boolean engine availability by attempting a tiny boolean op
+    boolean_ok = False
+    try:
+        from trimesh.creation import box
+        from config import settings as _s
+
+        a = box((10, 10, 10))
+        b = box((6, 6, 6))
+        b.apply_translation((0, 0, 4))
+        _ = trimesh.boolean.difference([a, b], engine=_s.mesh_boolean_engine)
+        boolean_ok = True
+    except Exception:
+        boolean_ok = False
+
+    overall = redis_ok and disk_ok and boolean_ok
 
     return {
         "status": "ready" if overall else "degraded",
@@ -58,5 +73,6 @@ async def readiness_check() -> dict:
             "api": True,
             "redis": redis_ok,
             "disk_space": disk_ok,
+            "boolean_engine": boolean_ok,
         },
     }

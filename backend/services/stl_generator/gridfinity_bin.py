@@ -9,6 +9,8 @@ import trimesh
 from stl import mesh
 
 from config import settings
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 
 class GridfinityBinGenerator:
@@ -132,31 +134,19 @@ class GridfinityBinGenerator:
         Returns:
             Pocket mesh
         """
-        # Offset the outline
-        offset_outline = self._offset_contour(tool_outline_mm, offset_mm)
+        # Build shapely polygon from contour
+        contour = tool_outline_mm.reshape(-1, 2).astype(float)
+        poly = Polygon(contour)
+        if not poly.is_valid:
+            poly = poly.buffer(0)  # attempt to fix self-intersections
 
-        # Convert 2D outline to 3D by extruding
-        # Create vertices for top and bottom
-        num_points = len(offset_outline)
-        vertices_2d = offset_outline.reshape(-1, 2)
+        # Robust outward offset using shapely buffer (mitre joints for sharper corners)
+        offset_poly = poly.buffer(offset_mm, join_style=2)
+        if not offset_poly.is_valid:
+            offset_poly = offset_poly.buffer(0)
 
-        # Create 3D vertices
-        top_vertices = np.column_stack(
-            [vertices_2d, np.full(num_points, pocket_depth_mm)]
-        )
-        bottom_vertices = np.column_stack([vertices_2d, np.zeros(num_points)])
-
-        vertices = np.vstack([top_vertices, bottom_vertices])
-
-        # Create faces (simplified - actual implementation would triangulate properly)
-        faces = []
-        for i in range(num_points):
-            next_i = (i + 1) % num_points
-            # Side faces
-            faces.append([i, next_i, next_i + num_points])
-            faces.append([i, next_i + num_points, i + num_points])
-
-        pocket_mesh = trimesh.Trimesh(vertices=vertices, faces=faces)
+        # Extrude to create a solid pocket (watertight)
+        pocket_mesh = trimesh.creation.extrude_polygon(offset_poly, height=pocket_depth_mm)
         return pocket_mesh
 
     def _offset_contour(
@@ -172,18 +162,15 @@ class GridfinityBinGenerator:
         Returns:
             Offset contour
         """
-        # Simplified offset - actual implementation would use proper offsetting algorithm
-        # like Clipper library or cv2.dilate for proper offset
-        center = np.mean(contour, axis=0)
-        offset_contour = contour.copy()
-
-        for i in range(len(contour)):
-            point = contour[i, 0]
-            direction = point - center[0]
-            direction_normalized = direction / np.linalg.norm(direction)
-            offset_contour[i, 0] = point + direction_normalized * offset
-
-        return offset_contour
+        # Deprecated: kept for compatibility, but shapely-based buffer is used instead.
+        contour_2d = contour.reshape(-1, 2)
+        poly = Polygon(contour_2d)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        buffered = poly.buffer(offset, join_style=2)
+        # Sample exterior back to numpy contour format
+        coords = np.array(buffered.exterior.coords, dtype=np.float32)
+        return coords.reshape(-1, 1, 2)
 
     def _boolean_difference(
         self, base_mesh: trimesh.Trimesh, pocket_mesh: trimesh.Trimesh
