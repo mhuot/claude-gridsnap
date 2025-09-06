@@ -46,13 +46,16 @@ def test_full_pipeline():
 
         # Step 3: Poll for completion
         print("3️⃣ Waiting for processing to complete...")
-        stl_url = poll_for_completion(job_id)
+        stl_url, preview_url = poll_for_completion(job_id)
         if not stl_url:
             continue
 
         # Step 4: Download STL
         print("4️⃣ Downloading STL...")
         download_success = download_stl(job_id, f"{tool_name}.stl")
+        if preview_url:
+            print("5️⃣ Downloading Preview...")
+            download_preview(job_id, f"{tool_name}.png")
         
         if download_success:
             print(f"✅ Pipeline completed successfully for {tool_name}!")
@@ -113,8 +116,8 @@ def start_processing(job_id: str) -> bool:
         return False
 
 
-def poll_for_completion(job_id: str, max_wait_time: int = 60) -> str:
-    """Poll for job completion, return STL URL if successful"""
+def poll_for_completion(job_id: str, max_wait_time: int = 60):
+    """Poll for job completion, return (stl_url, preview_url) if successful"""
     start_time = time.time()
     last_status = None
     
@@ -133,8 +136,9 @@ def poll_for_completion(job_id: str, max_wait_time: int = 60) -> str:
                 
                 if status == "completed":
                     stl_url = result.get("stl_url")
-                    print(f"   ✅ Processing completed! STL available at: {stl_url}")
-                    return stl_url
+                    preview_url = result.get("preview_url")
+                    print(f"   ✅ Processing completed! STL: {stl_url} Preview: {preview_url}")
+                    return stl_url, preview_url
                 elif status == "failed":
                     error = result.get("error", "Unknown error")
                     print(f"   ❌ Processing failed: {error}")
@@ -142,16 +146,16 @@ def poll_for_completion(job_id: str, max_wait_time: int = 60) -> str:
                     
             else:
                 print(f"   ❌ Status check failed: {response.status_code}")
-                return None
+                return None, None
                 
         except Exception as e:
             print(f"   ❌ Status check error: {e}")
-            return None
+            return None, None
             
         time.sleep(2)  # Wait 2 seconds before next check
     
     print(f"   ⏰ Timeout waiting for processing to complete")
-    return None
+    return None, None
 
 
 def download_stl(job_id: str, filename: str) -> bool:
@@ -175,6 +179,26 @@ def download_stl(job_id: str, filename: str) -> bool:
             
     except Exception as e:
         print(f"   ❌ Download error: {e}")
+        return False
+
+
+def download_preview(job_id: str, filename: str) -> bool:
+    """Download the preview PNG if available"""
+    try:
+        response = requests.get(f"{API_BASE}/process/preview/{job_id}")
+        if response.status_code == 200:
+            output_path = Path("downloads") / filename
+            output_path.parent.mkdir(exist_ok=True)
+            with open(output_path, "wb") as f:
+                f.write(response.content)
+            size = len(response.content)
+            print(f"   ✅ Preview downloaded: {output_path} ({size:,} bytes)")
+            return True
+        else:
+            print(f"   ⚠️ Preview not available: {response.status_code}")
+            return False
+    except Exception as e:
+        print(f"   ❌ Preview download error: {e}")
         return False
 
 

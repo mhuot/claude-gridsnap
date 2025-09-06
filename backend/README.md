@@ -64,6 +64,7 @@ python main.py
 - `POST /api/process/start` - Start STL generation with parameters
 - `GET /api/process/status/{job_id}` - Check processing status
 - `GET /api/process/download/{job_id}` - Download generated STL
+- `GET /api/process/preview/{job_id}` - Download 2D preview PNG
 
 **Interactive API docs available at:** http://localhost:8000/api/docs
 
@@ -82,10 +83,13 @@ curl -X POST -H "Content-Type: application/json" \
 
 # 3. Check status
 curl http://localhost:8000/api/process/status/uuid
-# Returns: {"status": "completed", "stl_url": "/api/process/download/uuid"}
+# Returns when complete: {"status": "completed", "stl_url": "/api/process/download/uuid", "preview_url": "/api/process/preview/uuid"}
 
 # 4. Download STL
 curl -O http://localhost:8000/api/process/download/uuid
+
+# 5. (Optional) Download 2D preview
+curl -o preview.png http://localhost:8000/api/process/preview/uuid
 ```
 
 ## Testing
