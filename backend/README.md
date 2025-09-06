@@ -80,6 +80,75 @@ Key settings:
 - `PROCESSING_TIMEOUT_SECONDS` - Processing timeout (default: 15)
 - `REDIS_URL` - Redis connection for Celery
 
+## SSL/TLS Configuration for Production
+
+If you encounter SSL warnings like `NotOpenSSLWarning: urllib3 v2 only supports OpenSSL 1.1.1+`, this indicates your Python was compiled with an older SSL library. For production deployment, proper SSL is critical.
+
+### macOS Users
+
+#### Symptoms:
+- SSL warnings mentioning LibreSSL instead of OpenSSL
+- `urllib3 v2 only supports OpenSSL 1.1.1+` warnings
+- Potential security vulnerabilities for public endpoints
+
+#### Solution:
+```bash
+# Install OpenSSL via Homebrew
+brew install openssl@3
+
+# Install Python with proper OpenSSL support
+brew install python@3.11
+
+# Create new virtual environment with Homebrew Python
+mv venv venv_backup  # backup existing venv
+/opt/homebrew/bin/python3.11 -m venv venv
+
+# Activate and install dependencies
+source venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+#### Verification:
+```bash
+source venv/bin/activate
+python -c "import ssl; print('SSL Version:', ssl.OPENSSL_VERSION)"
+# Should show: SSL Version: OpenSSL 3.x.x (not LibreSSL)
+```
+
+### Linux Users
+
+Most Linux distributions use OpenSSL by default, but if you encounter issues:
+
+```bash
+# Ubuntu/Debian
+sudo apt-get update
+sudo apt-get install libssl-dev python3-dev
+
+# RHEL/CentOS/Fedora
+sudo yum install openssl-devel python3-devel
+# or: sudo dnf install openssl-devel python3-devel
+
+# Recreate virtual environment
+python3 -m venv venv
+source venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### Windows Users
+
+Use the official Python installer from python.org, which includes proper OpenSSL support.
+
+### Docker Alternative
+
+If local SSL setup is problematic, use Docker exclusively:
+
+```bash
+# All SSL dependencies are handled in the container
+docker-compose up
+```
+
 ## Development Notes
 
 - Code is formatted with Black (line length: 88)
