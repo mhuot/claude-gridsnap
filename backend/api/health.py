@@ -2,6 +2,10 @@
 Health check endpoints
 """
 
+import shutil
+from pathlib import Path
+
+import redis
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -26,12 +30,33 @@ async def health_check() -> HealthResponse:
 @router.get("/ready")
 async def readiness_check() -> dict:
     """Readiness check for dependencies"""
-    ready_status = {
-        "status": "ready",
+    from config import settings
+
+    # Check Redis
+    redis_ok = False
+    try:
+        client = redis.Redis.from_url(settings.redis_url)
+        redis_ok = client.ping()
+    except Exception:
+        redis_ok = False
+
+    # Check disk space on upload dir
+    try:
+        upload_dir = Path(settings.temp_upload_dir)
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        usage = shutil.disk_usage(upload_dir)
+        # At least 100MB free
+        disk_ok = usage.free > 100 * 1024 * 1024
+    except Exception:
+        disk_ok = False
+
+    overall = redis_ok and disk_ok
+
+    return {
+        "status": "ready" if overall else "degraded",
         "checks": {
             "api": True,
-            "redis": False,  # Will implement Redis check later
-            "disk_space": True,  # Will implement disk space check later
+            "redis": redis_ok,
+            "disk_space": disk_ok,
         },
     }
-    return ready_status

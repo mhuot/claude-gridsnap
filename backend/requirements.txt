@@ -14,6 +14,7 @@ scipy==1.11.4
 # STL Generation dependencies
 numpy-stl==3.0.1
 trimesh==4.0.5
+manifold3d==3.0.0
 
 # Queue/Task processing
 celery==5.3.4

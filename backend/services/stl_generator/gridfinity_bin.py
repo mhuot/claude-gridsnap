@@ -198,8 +198,28 @@ class GridfinityBinGenerator:
         Returns:
             Result mesh
         """
-        # Use trimesh boolean operations
-        result = base_mesh.difference(pocket_mesh)
+        # Use trimesh boolean operations with preferred engine
+        # This typically requires optional backends like manifold3d or OpenSCAD.
+        try:
+            engine = settings.mesh_boolean_engine
+        except Exception:
+            engine = None
+
+        result = None
+        # Try preferred engine first
+        if engine:
+            try:
+                result = trimesh.boolean.difference([base_mesh, pocket_mesh], engine=engine)
+            except Exception:
+                result = None
+        # Fallback: try trimesh default method
+        if result is None:
+            try:
+                result = trimesh.boolean.difference([base_mesh, pocket_mesh])
+            except Exception as e:
+                raise RuntimeError(
+                    "3D boolean difference failed. Install and configure a boolean engine (e.g., 'manifold3d') or OpenSCAD."
+                ) from e
 
         # Convert to numpy-stl mesh format
         vertices = result.vertices

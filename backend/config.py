@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     gridfinity_unit_height_mm: int = 7
     default_bin_wall_thickness_mm: float = 2.0
     default_bin_base_thickness_mm: float = 3.0
+    mesh_boolean_engine: str = "manifold"  # preferred trimesh boolean engine
 
     @property
     def allowed_extensions_list(self) -> List[str]:
