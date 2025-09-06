@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 from config import settings
 from models.image import ProcessingResult, ProcessingStatus
 from tasks import process_image
-from utils.file_utils import read_job_meta
+from utils.file_utils import read_job_meta, write_job_meta
+from utils.job_tracking import set_job_task, get_task_id
 
 router = APIRouter()
 
@@ -69,6 +70,18 @@ async def start_processing(request: ProcessRequest) -> ProcessingResult:
         add_finger_notches=request.add_finger_notches,
     )
 
+    # Store job -> task mapping with a generous TTL
+    try:
+        ttl = max(2 * settings.processing_timeout_seconds, 300)
+        set_job_task(job_id_str, task.id, ttl_seconds=ttl)
+        # Augment meta with task_id for convenience
+        current_meta = read_job_meta(job_id_str) or {}
+        current_meta["task_id"] = task.id
+        write_job_meta(job_id_str, current_meta)
+    except Exception:
+        # Non-fatal: mapping/meta write failure shouldn't block queuing
+        pass
+
     return ProcessingResult(
         job_id=job_id_str,
         status=ProcessingStatus.QUEUED,
@@ -88,9 +101,48 @@ async def get_processing_status(job_id: UUID) -> ProcessingResult:
         Current processing status
     """
     from tasks import celery_app
-    
-    # Find task by job_id (we'll need to store task_id -> job_id mapping)
-    # For now, we'll check if the job directory exists and has results
+
+    # Look up Celery task for this job (if known)
+    task_id = None
+    try:
+        task_id = get_task_id(job_id_str)
+    except Exception:
+        task_id = None
+
+    if task_id:
+        result = celery_app.AsyncResult(task_id)
+        state = result.state
+        info = result.info or {}
+
+        # Map Celery states to our ProcessingStatus
+        if state in ("PENDING",):
+            return ProcessingResult(
+                job_id=job_id_str,
+                status=ProcessingStatus.QUEUED,
+                message="Queued",
+            )
+        if state in ("STARTED", "PROGRESS"):
+            message = info.get("status") if isinstance(info, dict) else str(info)
+            return ProcessingResult(
+                job_id=job_id_str,
+                status=ProcessingStatus.PROCESSING,
+                message=message or "Processing",
+            )
+        if state in ("FAILURE",):
+            error_msg = (
+                info.get("exc_message") if isinstance(info, dict) else str(info)
+            )
+            return ProcessingResult(
+                job_id=job_id_str,
+                status=ProcessingStatus.FAILED,
+                message="Processing failed",
+                error=error_msg,
+            )
+        if state in ("SUCCESS",):
+            # Fall through to file-based check below to form stl_url
+            pass
+
+    # Fallback/file-based completion detection
     job_id_str = str(job_id)
     job_dir = Path(settings.temp_upload_dir) / job_id_str
     if not job_dir.exists():
