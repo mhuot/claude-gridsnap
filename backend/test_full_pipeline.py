@@ -142,7 +142,7 @@ def poll_for_completion(job_id: str, max_wait_time: int = 60):
                 elif status == "failed":
                     error = result.get("error", "Unknown error")
                     print(f"   ❌ Processing failed: {error}")
-                    return None
+                    return None, None
                     
             else:
                 print(f"   ❌ Status check failed: {response.status_code}")
