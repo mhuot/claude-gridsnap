@@ -152,12 +152,14 @@ async def get_processing_status(job_id: UUID) -> ProcessingResult:
     stl_files = list(job_dir.glob("*.stl"))
     if stl_files:
         stl_filename = stl_files[0].name
+        # Optional preview
+        preview_file = job_dir / "preview.png"
         return ProcessingResult(
             job_id=job_id_str,
             status=ProcessingStatus.COMPLETED,
             message="Processing completed successfully",
             stl_url=f"/api/process/download/{job_id_str}",
-            preview_url=None,  # TODO: Add preview generation
+            preview_url=f"/api/process/preview/{job_id_str}" if preview_file.exists() else None,
         )
 
     # Check for error files
@@ -207,4 +209,31 @@ async def download_stl(job_id: UUID):
         path=str(stl_file),
         media_type="application/octet-stream",
         filename=stl_file.name,
+    )
+
+
+@router.get("/preview/{job_id}")
+async def get_preview(job_id: UUID):
+    """
+    Download or view generated preview PNG
+
+    Args:
+        job_id: Job identifier
+
+    Returns:
+        PNG file
+    """
+    job_id_str = str(job_id)
+    job_dir = Path(settings.temp_upload_dir) / job_id_str
+    if not job_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Job {job_id_str} not found")
+
+    preview_file = job_dir / "preview.png"
+    if not preview_file.exists():
+        raise HTTPException(status_code=404, detail=f"No preview available for job {job_id_str}")
+
+    return FileResponse(
+        path=str(preview_file),
+        media_type="image/png",
+        filename=preview_file.name,
     )

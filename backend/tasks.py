@@ -13,6 +13,7 @@ from services.vision.paper_detector import PaperDetector
 from services.vision.tool_extractor import ToolExtractor
 from services.stl_generator.gridfinity_bin import GridfinityBinGenerator
 from models.image import PaperSize, PAPER_DIMENSIONS
+from services.preview.preview_renderer import generate_preview_png
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -122,7 +123,14 @@ def process_image(
             add_finger_notches,
         )
 
-        # Step 5: Save STL file
+        # Persist scaled contour for preview generation/debugging
+        try:
+            import json
+            contour_serializable = scaled_contour.reshape(-1, 2).tolist()
+        except Exception:
+            contour_serializable = None
+
+        # Step 5: Save STL file and preview
         grid_dims = bin_generator._calculate_grid_dimensions(scaled_contour, offset_mm)
         height_units = bin_generator.calculate_height_units(pocket_depth_mm)
         
@@ -135,6 +143,29 @@ def process_image(
         stl_path = os.path.join(output_dir, stl_filename)
         
         stl_mesh.save(stl_path)
+
+        # Save scaled contour JSON
+        if contour_serializable is not None:
+            try:
+                with open(os.path.join(output_dir, "scaled_contour_mm.json"), "w", encoding="utf-8") as f:
+                    json.dump({"points": contour_serializable}, f)
+            except Exception:
+                pass
+
+        # Generate preview PNG
+        try:
+            preview_path = os.path.join(output_dir, "preview.png")
+            generate_preview_png(
+                tool_outline_mm=scaled_contour,
+                grid_dimensions=grid_dims,
+                grid_size_mm=bin_generator.grid_size_mm,
+                offset_mm=offset_mm,
+                wall_thickness_mm=bin_generator.wall_thickness_mm,
+                add_finger_notches=add_finger_notches,
+                output_path=preview_path,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to generate preview for job {job_id}: {e}")
 
         self.update_state(
             state="PROGRESS",
@@ -150,6 +181,7 @@ def process_image(
             "stl_filename": stl_filename,
             "grid_dimensions": f"{grid_dims[0]}x{grid_dims[1]}",
             "height_units": height_units,
+            "preview_path": os.path.join(output_dir, "preview.png"),
         }
 
     except Exception as e:
