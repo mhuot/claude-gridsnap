@@ -12,7 +12,12 @@ from pydantic import BaseModel
 
 from config import settings
 from models.image import ImageUploadResponse, PaperSize
-from utils.file_utils import validate_image_file, save_upload_file
+from utils.file_utils import (
+    validate_image_file,
+    save_upload_file,
+    write_job_meta,
+)
+from datetime import datetime, timezone
 
 router = APIRouter()
 
@@ -59,6 +64,26 @@ async def upload_image(
         file_path = await save_upload_file(file, job_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save upload: {str(e)}")
+
+    # Write job metadata
+    try:
+        file_size = file_path.stat().st_size if file_path.exists() else None
+        write_job_meta(
+            job_id,
+            {
+                "paper_size": paper_size_enum.value if paper_size_enum else None,
+                "tool_name": tool_name,
+                "original_filename": file.filename,
+                "content_type": getattr(file, "content_type", None),
+                "file_path": str(file_path),
+                "file_size": file_size,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    except Exception as e:
+        # Do not fail the upload if metadata write fails; log via exception
+        # Here we surface a 500 to client to be strict, but could be relaxed.
+        raise HTTPException(status_code=500, detail=f"Failed to write job metadata: {str(e)}")
 
     # Create response
     response = ImageUploadResponse(
