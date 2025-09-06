@@ -69,6 +69,7 @@ async def upload_image(
         tool_name=tool_name,
     )
 
-    # TODO: Queue processing job with Celery
-
+    # Queue processing job with Celery (optional auto-processing)
+    # For now, we'll require explicit processing request via /process/start
+    
     return response

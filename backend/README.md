@@ -2,6 +2,17 @@
 
 FastAPI backend for generating Gridfinity-compatible 3D bins from tool photos.
 
+## How It Works
+
+1. **Upload Photo** - User uploads image of tools placed on paper (A4, Letter, or A3)
+2. **Paper Detection** - Computer vision detects paper boundaries and corrects perspective
+3. **Tool Extraction** - Extracts tool outlines from the corrected image
+4. **Scaling** - Converts pixel measurements to real-world millimeters using paper as reference
+5. **STL Generation** - Creates 3D-printable Gridfinity bin with custom tool pocket
+6. **Download** - User downloads ready-to-print STL file
+
+**Output format:** `bin_{gridX}x{gridY}_h{units}_{toolname}.stl`
+
 ## Quick Start
 
 ### Using Docker (Recommended)
@@ -16,36 +27,126 @@ docker-compose up
 
 ### Local Development
 
+**Prerequisites:**
+- Python 3.11+ (see SSL section below for proper setup)
+- Redis server
+
 ```bash
-# Create and activate virtual environment
+# From project root directory, create and activate virtual environment
+cd ..  # if you're in backend/ directory
 python3 -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
-# Install dependencies
-pip install -r requirements.txt
+# Install backend dependencies
+pip install -r backend/requirements.txt
 
 # Copy environment variables
-cp .env.example .env
+cp backend/.env.example backend/.env
 
-# Run the application
+# Start Redis (in separate terminal)
+docker run -d -p 6379:6379 --name gridsnap-redis redis:7-alpine
+
+# Start Celery worker (Terminal 1)
+cd backend
+celery -A tasks:celery_app worker --loglevel=info
+
+# Run the FastAPI application (Terminal 2)
+cd backend
 python main.py
+# Or use the convenience script: ./start_local.sh
 ```
 
 ## API Endpoints
 
 - `GET /api/health/` - Health check
 - `GET /api/health/ready` - Readiness check
-- `POST /api/upload/image` - Upload tool image
-- `POST /api/process/start` - Start STL generation
+- `POST /api/upload/image` - Upload tool image (PNG/JPG, max 10MB)
+- `POST /api/process/start` - Start STL generation with parameters
 - `GET /api/process/status/{job_id}` - Check processing status
 - `GET /api/process/download/{job_id}` - Download generated STL
 
-## Testing
+**Interactive API docs available at:** http://localhost:8000/api/docs
+
+### Example Workflow
 
 ```bash
-# Run the test script
-python test_api.py
+# 1. Upload image
+curl -X POST -F "file=@tool.jpg" -F "paper_size=A4" -F "tool_name=screwdriver" \
+  http://localhost:8000/api/upload/image
+# Returns: {"job_id": "uuid", "status": "uploaded"}
 
+# 2. Start processing
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"job_id": "uuid", "pocket_depth_mm": 15, "offset_mm": 2, "add_finger_notches": true}' \
+  http://localhost:8000/api/process/start
+
+# 3. Check status
+curl http://localhost:8000/api/process/status/uuid
+# Returns: {"status": "completed", "stl_url": "/api/process/download/uuid"}
+
+# 4. Download STL
+curl -O http://localhost:8000/api/process/download/uuid
+```
+
+## Testing
+
+### Test Scripts
+
+- **`test_imports.py`** - Verify all modules import correctly (debugging tool)
+- **`test_api.py`** - Basic API health checks and single upload test
+- **`test_full_pipeline.py`** - Complete workflow: upload → process → download
+
+### Quick API Test
+
+```bash
+source venv/bin/activate
+cd backend
+python test_api.py
+```
+
+### Full Pipeline Test
+
+**Prerequisites:** Redis + Celery worker + API server all running
+
+```bash
+# 1. Start Redis
+docker run -d -p 6379:6379 --name gridsnap-redis redis:7-alpine
+
+# 2. Start Celery worker (Terminal 1)
+source venv/bin/activate
+cd backend
+celery -A tasks:celery_app worker --loglevel=info
+
+# 3. Start API server (Terminal 2)
+./start_local.sh
+
+# 4. Run full pipeline test (Terminal 3)
+source venv/bin/activate
+cd backend
+python test_full_pipeline.py
+```
+
+**Expected output:**
+```
+🧪 Testing Full Gridsnap Pipeline
+📸 Testing with image: ../testimages/IMG_7410.png
+1️⃣ Uploading image... ✅ Upload successful
+2️⃣ Starting processing... ✅ Processing started  
+3️⃣ Waiting for processing... ✅ Processing completed!
+4️⃣ Downloading STL... ✅ Downloaded: downloads/IMG_7410.stl
+✅ Pipeline completed successfully!
+```
+
+### Troubleshooting Tests
+
+- **Connection refused**: Ensure Redis, API, and Celery are all running
+- **Import errors**: Run `python test_imports.py` to debug
+- **Processing failures**: Check Celery worker logs for computer vision errors
+- **SSL warnings**: Follow the SSL setup section above
+
+### Unit Tests
+
+```bash
 # Run unit tests (when implemented)
 pytest
 ```
@@ -149,9 +250,76 @@ If local SSL setup is problematic, use Docker exclusively:
 docker-compose up
 ```
 
+## Production Deployment
+
+### Docker (Recommended)
+
+```bash
+# Build and deploy with Docker Compose
+docker-compose -f docker-compose.prod.yml up -d
+
+# Or build individual images
+docker build -t gridsnap-backend ./backend
+docker run -d -p 8000:8000 --env-file .env gridsnap-backend
+```
+
+### Environment Variables for Production
+
+```bash
+DEBUG=False
+MAX_UPLOAD_SIZE_MB=10
+PROCESSING_TIMEOUT_SECONDS=30
+CORS_ORIGINS=https://yourdomain.com
+REDIS_URL=redis://your-redis-server:6379/0
+```
+
+## Troubleshooting
+
+### Common Issues
+
+**"Connection refused" errors:**
+- Ensure Redis is running: `docker ps | grep redis`
+- Check if API is running: `curl http://localhost:8000/api/health/`
+
+**Processing failures:**
+- Check Celery worker logs for computer vision errors
+- Verify image quality (clear paper boundaries, good lighting)
+- Ensure paper size matches actual paper used
+
+**Import/dependency errors:**
+```bash
+cd backend
+python test_imports.py  # Debug import issues
+pip install -r requirements.txt  # Reinstall dependencies
+```
+
+**SSL/TLS warnings:**
+- Follow the SSL configuration section above
+- Use Docker if local SSL setup is problematic
+
+**File upload issues:**
+- Check file size (max 10MB)
+- Supported formats: JPG, JPEG, PNG
+- Verify CORS settings for web uploads
+
 ## Development Notes
 
 - Code is formatted with Black (line length: 88)
 - Type hints are used throughout
 - Follow PEP 8 style guidelines
 - All new code should include docstrings
+
+## Contributing
+
+1. Fork the repository
+2. Create a feature branch: `git checkout -b feature/amazing-feature`
+3. Follow the SSL setup guide for proper development environment
+4. Run tests: `python test_full_pipeline.py`
+5. Ensure code formatting: `black .` and `pylint .`
+6. Commit changes: `git commit -m 'Add amazing feature'`
+7. Push to branch: `git push origin feature/amazing-feature`
+8. Open a Pull Request
+
+## License
+
+This project is licensed under the Apache License 2.0 - see the [LICENSE](../LICENSE) file for details.

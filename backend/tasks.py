@@ -154,6 +154,17 @@ def process_image(
 
     except Exception as e:
         logger.error(f"Error processing job {job_id}: {str(e)}")
+        
+        # Write error to file for status endpoint
+        try:
+            output_dir = os.path.join(settings.temp_upload_dir, job_id)
+            os.makedirs(output_dir, exist_ok=True)
+            error_file = os.path.join(output_dir, "error.txt")
+            with open(error_file, "w") as f:
+                f.write(str(e))
+        except Exception as write_error:
+            logger.error(f"Failed to write error file for job {job_id}: {str(write_error)}")
+        
         return {
             "status": "failed",
             "job_id": job_id,

@@ -2,12 +2,17 @@
 Processing endpoints for generating STL files
 """
 
+import os
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from config import settings
 from models.image import ProcessingResult, ProcessingStatus
+from tasks import process_image
 
 router = APIRouter()
 
@@ -33,8 +38,28 @@ async def start_processing(request: ProcessRequest) -> ProcessingResult:
     Returns:
         Processing status
     """
-    # TODO: Validate job exists
-    # TODO: Queue processing task with Celery
+    # Validate job directory exists
+    job_dir = Path(settings.temp_upload_dir) / request.job_id
+    if not job_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Job {request.job_id} not found")
+
+    # Find uploaded image file
+    image_files = list(job_dir.glob("original.*"))
+    if not image_files:
+        raise HTTPException(status_code=404, detail=f"No image found for job {request.job_id}")
+    
+    image_path = str(image_files[0])
+
+    # Queue processing task with Celery
+    task = process_image.delay(
+        job_id=request.job_id,
+        image_path=image_path,
+        paper_size="A4",  # Default for now, will get from upload later
+        tool_name="tool",  # Default for now
+        pocket_depth_mm=request.pocket_depth_mm,
+        offset_mm=request.offset_mm,
+        add_finger_notches=request.add_finger_notches,
+    )
 
     return ProcessingResult(
         job_id=request.job_id,
@@ -54,8 +79,39 @@ async def get_processing_status(job_id: str) -> ProcessingResult:
     Returns:
         Current processing status
     """
-    # TODO: Get actual status from Celery/Redis
+    from tasks import celery_app
+    
+    # Find task by job_id (we'll need to store task_id -> job_id mapping)
+    # For now, we'll check if the job directory exists and has results
+    job_dir = Path(settings.temp_upload_dir) / job_id
+    if not job_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
 
+    # Check for STL files (completed)
+    stl_files = list(job_dir.glob("*.stl"))
+    if stl_files:
+        stl_filename = stl_files[0].name
+        return ProcessingResult(
+            job_id=job_id,
+            status=ProcessingStatus.COMPLETED,
+            message="Processing completed successfully",
+            stl_url=f"/api/process/download/{job_id}",
+            preview_url=None,  # TODO: Add preview generation
+        )
+
+    # Check for error files
+    error_files = list(job_dir.glob("error.txt"))
+    if error_files:
+        with open(error_files[0], "r") as f:
+            error_message = f.read()
+        return ProcessingResult(
+            job_id=job_id,
+            status=ProcessingStatus.FAILED,
+            message="Processing failed",
+            error=error_message,
+        )
+
+    # Assume still processing
     return ProcessingResult(
         job_id=job_id,
         status=ProcessingStatus.PROCESSING,
@@ -74,5 +130,19 @@ async def download_stl(job_id: str):
     Returns:
         STL file
     """
-    # TODO: Implement file download
-    raise HTTPException(status_code=501, detail="Not implemented yet")
+    # Find STL file for job
+    job_dir = Path(settings.temp_upload_dir) / job_id
+    if not job_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+
+    stl_files = list(job_dir.glob("*.stl"))
+    if not stl_files:
+        raise HTTPException(status_code=404, detail=f"No STL file found for job {job_id}")
+
+    stl_file = stl_files[0]
+    
+    return FileResponse(
+        path=str(stl_file),
+        media_type="application/octet-stream",
+        filename=stl_file.name,
+    )
