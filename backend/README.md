@@ -66,6 +66,23 @@ python main.py
 - `GET /api/process/download/{job_id}` - Download generated STL
 - `GET /api/process/preview/{job_id}` - Download 2D preview PNG
 
+### Boolean Engine Options
+
+This project uses 3D boolean operations to subtract the tool pocket from the base bin. Two engine options are commonly used:
+
+- manifold (default): uses the `manifold3d` Python package under the hood; fast and Apple Silicon friendly.
+- OpenSCAD (`scad`): uses the OpenSCAD CLI. Requires a system install of `openscad`.
+
+Configure the engine by setting the environment variable to either `manifold` (default) or `scad`:
+
+```bash
+export MESH_BOOLEAN_ENGINE=manifold  # or: scad
+```
+
+After installing or changing engines, restart the Celery worker so it picks up the change.
+
+Readiness endpoint `/api/health/ready` reports `boolean_engine: true` when correctly configured.
+
 **Interactive API docs available at:** http://localhost:8000/api/docs
 
 ### Example Workflow
@@ -90,6 +107,15 @@ curl -O http://localhost:8000/api/process/download/uuid
 
 # 5. (Optional) Download 2D preview
 curl -o preview.png http://localhost:8000/api/process/preview/uuid
+
+```
+
+### Troubleshooting Boolean Engine
+
+- If processing fails with a boolean error:
+  - For `manifold3d`: ensure it’s installed in the same venv as the Celery worker (`pip install manifold3d`) and restart the worker.
+  - For `scad`: ensure OpenSCAD is installed and `openscad` is in PATH; restart the worker.
+  - Check readiness: `curl http://localhost:8000/api/health/ready` should show `"boolean_engine": true`.
 ```
 
 ## Testing
