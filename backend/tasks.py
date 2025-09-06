@@ -92,6 +92,17 @@ def process_image(
         # Step 2: Extract tool outline
         tool_contour = tool_extractor.extract_tool_outline(corrected_image)
         if tool_contour is None:
+            # Dump debug images to job dir to aid diagnosis
+            try:
+                debug = tool_extractor.generate_debug_images(corrected_image)
+                dbg_dir = os.path.join(settings.temp_upload_dir, job_id)
+                os.makedirs(dbg_dir, exist_ok=True)
+                import cv2
+
+                for name, arr in debug.items():
+                    cv2.imwrite(os.path.join(dbg_dir, f"debug_{name}.png"), arr)
+            except Exception as dbg_err:
+                logger.warning(f"Failed to write debug images for job {job_id}: {dbg_err}")
             raise ValueError("Failed to extract tool outline")
 
         self.update_state(
@@ -153,6 +164,9 @@ def process_image(
                 pass
 
         # Generate preview PNG
+        # TODO: Provide a lightweight API endpoint to regenerate preview
+        # from saved scaled_contour_mm.json without re-running full processing.
+        # Example: POST /api/process/preview/{job_id}/refresh
         try:
             preview_path = os.path.join(output_dir, "preview.png")
             generate_preview_png(
