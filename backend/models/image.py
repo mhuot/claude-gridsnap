@@ -52,6 +52,15 @@ class ProcessingStatus(str, Enum):
     FAILED = "failed"
 
 
+class Progress(BaseModel):
+    """Progress information for a processing job"""
+
+    current: int
+    total: int
+    percent: int
+    step: Optional[str] = None
+
+
 class ProcessingResult(BaseModel):
     """Result of image processing"""
 
@@ -62,13 +71,4 @@ class ProcessingResult(BaseModel):
     preview_url: Optional[str] = None
     error: Optional[str] = None
     debug_urls: Optional[List[str]] = None
-    progress: Optional["Progress"] = None
-
-
-class Progress(BaseModel):
-    """Progress information for a processing job"""
-
-    current: int
-    total: int
-    percent: int
-    step: Optional[str] = None
+    progress: Optional[Progress] = None
