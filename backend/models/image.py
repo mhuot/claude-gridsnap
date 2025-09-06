@@ -3,7 +3,7 @@ Image-related data models
 """
 
 from enum import Enum
-from typing import Optional
+from typing import Optional, List
 
 from pydantic import BaseModel, Field
 
@@ -61,3 +61,14 @@ class ProcessingResult(BaseModel):
     stl_url: Optional[str] = None
     preview_url: Optional[str] = None
     error: Optional[str] = None
+    debug_urls: Optional[List[str]] = None
+    progress: Optional["Progress"] = None
+
+
+class Progress(BaseModel):
+    """Progress information for a processing job"""
+
+    current: int
+    total: int
+    percent: int
+    step: Optional[str] = None

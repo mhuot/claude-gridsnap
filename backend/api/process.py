@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from config import settings
-from models.image import ProcessingResult, ProcessingStatus
+from models.image import ProcessingResult, ProcessingStatus, Progress
 from tasks import process_image
 from utils.file_utils import read_job_meta, write_job_meta
 from utils.job_tracking import set_job_task, get_task_id
@@ -123,20 +123,33 @@ async def get_processing_status(job_id: UUID) -> ProcessingResult:
             )
         if state in ("STARTED", "PROGRESS"):
             message = info.get("status") if isinstance(info, dict) else str(info)
+            # Build progress if meta present
+            progress_obj = None
+            if isinstance(info, dict) and "current" in info and "total" in info:
+                cur = int(info.get("current") or 0)
+                tot = int(info.get("total") or 0)
+                pct = int(cur * 100 / tot) if tot > 0 else 0
+                progress_obj = Progress(current=cur, total=tot, percent=pct, step=message)
+            # Debug URLs if available and debug enabled
+            debug_urls = _collect_debug_urls(job_id_str) if settings.debug else None
             return ProcessingResult(
                 job_id=job_id_str,
                 status=ProcessingStatus.PROCESSING,
                 message=message or "Processing",
+                progress=progress_obj,
+                debug_urls=debug_urls,
             )
         if state in ("FAILURE",):
             error_msg = (
                 info.get("exc_message") if isinstance(info, dict) else str(info)
             )
+            debug_urls = _collect_debug_urls(job_id_str) if settings.debug else None
             return ProcessingResult(
                 job_id=job_id_str,
                 status=ProcessingStatus.FAILED,
                 message="Processing failed",
                 error=error_msg,
+                debug_urls=debug_urls,
             )
         if state in ("SUCCESS",):
             # Fall through to file-based check below to form stl_url
@@ -154,12 +167,14 @@ async def get_processing_status(job_id: UUID) -> ProcessingResult:
         stl_filename = stl_files[0].name
         # Optional preview
         preview_file = job_dir / "preview.png"
+        debug_urls = _collect_debug_urls(job_id_str) if settings.debug else None
         return ProcessingResult(
             job_id=job_id_str,
             status=ProcessingStatus.COMPLETED,
             message="Processing completed successfully",
             stl_url=f"/api/process/download/{job_id_str}",
             preview_url=f"/api/process/preview/{job_id_str}" if preview_file.exists() else None,
+            debug_urls=debug_urls,
         )
 
     # Check for error files
@@ -175,10 +190,12 @@ async def get_processing_status(job_id: UUID) -> ProcessingResult:
         )
 
     # Assume still processing
+    debug_urls = _collect_debug_urls(job_id_str) if settings.debug else None
     return ProcessingResult(
         job_id=job_id_str,
         status=ProcessingStatus.PROCESSING,
         message="Processing in progress",
+        debug_urls=debug_urls,
     )
 
 
@@ -237,3 +254,50 @@ async def get_preview(job_id: UUID):
         media_type="image/png",
         filename=preview_file.name,
     )
+
+
+@router.get("/debug/{job_id}/{name}")
+async def get_debug_image(job_id: UUID, name: str):
+    """
+    Serve debug images when available (debug mode only).
+    Allowed names: debug_gray.png, debug_adaptive_inv.png, debug_otsu_inv.png, debug_otsu.png, debug_canny.png
+    """
+    if not settings.debug:
+        raise HTTPException(status_code=404, detail="Debug assets not available")
+
+    allowed = {
+        "debug_gray.png",
+        "debug_adaptive_inv.png",
+        "debug_otsu_inv.png",
+        "debug_otsu.png",
+        "debug_canny.png",
+    }
+    if name not in allowed:
+        raise HTTPException(status_code=404, detail="Debug image not found")
+
+    job_id_str = str(job_id)
+    job_dir = Path(settings.temp_upload_dir) / job_id_str
+    if not job_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Job {job_id_str} not found")
+
+    file_path = job_dir / name
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail=f"Debug image not found for job {job_id_str}")
+
+    return FileResponse(path=str(file_path), media_type="image/png", filename=name)
+
+
+def _collect_debug_urls(job_id_str: str):
+    job_dir = Path(settings.temp_upload_dir) / job_id_str
+    names = [
+        "debug_gray.png",
+        "debug_adaptive_inv.png",
+        "debug_otsu_inv.png",
+        "debug_otsu.png",
+        "debug_canny.png",
+    ]
+    urls = []
+    for n in names:
+        if (job_dir / n).exists():
+            urls.append(f"/api/process/debug/{job_id_str}/{n}")
+    return urls or None
